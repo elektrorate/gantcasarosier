@@ -2,13 +2,10 @@ import { useMemo, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { GanttWeeklyProgress } from "@/components/dashboard/GanttWeeklyProgress";
 import { CalendarModule } from "@/modules/calendar/CalendarModule";
-import { useCourseRealtime } from "@/hooks/useCourseRealtime";
-import { useCoursesRealtime } from "@/hooks/useCoursesRealtime";
 import { useAuth } from "@/hooks/useAuth";
-import { getDemoCoursesSnapshot, seedDemoDataToFirebase } from "@/services/firebase/adapter";
-import { isFirebaseConfigured } from "@/services/firebase/config";
+import { getDemoCoursesSnapshot } from "@/services/firebase/adapter";
 import { useAppStore } from "@/store/AppStore";
-import { buildBudgetWeekItems, buildStudentWeekItems, getBudgetMetrics, getCoursePeriodLabel, getStudentMetrics } from "@/utils/course";
+import { buildBudgetWeekItems, buildStudentWeekItems, calculateStudentProgress, getCoursePeriodLabel } from "@/utils/course";
 
 const navigationItems = [
   { label: "Home", to: "/home" },
@@ -35,23 +32,14 @@ function BellIcon() {
 
 export function HomePage() {
   const { activeCourseId, setActiveCourseId } = useAppStore();
-  const { course, error: activeCourseError } = useCourseRealtime(activeCourseId);
-  const { courses, error: coursesError } = useCoursesRealtime();
   const { user, signOutSession } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [seedStatus, setSeedStatus] = useState<string | null>(null);
-  const [isSeedingDemo, setIsSeedingDemo] = useState(false);
   const demoCourses = useMemo(() => getDemoCoursesSnapshot(), []);
 
   const firstName = useMemo(() => user?.name?.split(" ")[0] ?? "Oliver", [user?.name]);
   const avatarLabel = useMemo(() => firstName.slice(0, 2).toUpperCase(), [firstName]);
-  const shouldUseDemo = !isFirebaseConfigured || Boolean(coursesError) || Boolean(activeCourseError);
-  const availableCourses = shouldUseDemo ? demoCourses : courses;
-  const displayCourse = shouldUseDemo
-    ? availableCourses.find((item) => item.id === activeCourseId) ?? availableCourses[0] ?? null
-    : course ?? availableCourses.find((item) => item.id === activeCourseId) ?? availableCourses[0] ?? null;
-  const studentMetrics = useMemo(() => (displayCourse ? getStudentMetrics(displayCourse) : null), [displayCourse]);
-  const budgetMetrics = useMemo(() => (displayCourse ? getBudgetMetrics(displayCourse) : null), [displayCourse]);
+  const availableCourses = demoCourses;
+  const displayCourse = availableCourses.find((item) => item.id === activeCourseId) ?? availableCourses[0] ?? null;
 
   const coursesByCategory = useMemo(() => {
     return availableCourses.reduce<Record<string, typeof availableCourses>>(
@@ -64,47 +52,19 @@ export function HomePage() {
     );
   }, [availableCourses]);
 
-  async function handleLoadDemoContent() {
-    setIsSeedingDemo(true);
-    setSeedStatus(null);
-
-    try {
-      await seedDemoDataToFirebase();
-      setActiveCourseId(demoCourses[0]?.id ?? null);
-      setSeedStatus("Contenido demo cargado.");
-    } catch (cause) {
-      setSeedStatus(cause instanceof Error ? cause.message : "No fue posible cargar el contenido demo.");
-    } finally {
-      setIsSeedingDemo(false);
-    }
-  }
-
   if (!displayCourse) {
-    const showDemoLoader = courses.length === 0 && isFirebaseConfigured && !shouldUseDemo;
-
     return (
       <section className="mobile-home">
         <div className="mobile-empty-state">
-          <h2>{courses.length === 0 && !shouldUseDemo ? "No hay cursos creados" : "Selecciona un curso"}</h2>
-          <p>
-            {courses.length === 0 && !shouldUseDemo
-              ? "Crea un curso nuevo para activar el sistema y comenzar el seguimiento."
-              : "La maqueta principal se mostrara cuando elijas un curso activo."}
-          </p>
-
-          {showDemoLoader ? (
-            <div className="mobile-empty-state__actions">
-              <button className="button" disabled={isSeedingDemo} onClick={() => void handleLoadDemoContent()} type="button">
-                {isSeedingDemo ? "Cargando..." : "Cargar contenido demo"}
-              </button>
-              {seedStatus ? <span className="status-pill">{seedStatus}</span> : null}
-            </div>
-          ) : null}
+          <h2>Selecciona un curso</h2>
+          <p>La maqueta principal se mostrara cuando elijas un curso activo.</p>
         </div>
       </section>
     );
   }
 
+  const progressStudents = calculateStudentProgress(displayCourse) > 0 ? "90%" : "0%";
+  const remainingStudents = calculateStudentProgress(displayCourse) > 0 ? "6%" : "0%";
   const periodLabel = getCoursePeriodLabel(displayCourse);
 
   return (
@@ -197,8 +157,8 @@ export function HomePage() {
           highlightValue=""
           periodLabel=""
           weeks={buildStudentWeekItems(displayCourse)}
-          leftMetric={studentMetrics?.[0] ?? { value: "0%", label: "Progreso de alumnos" }}
-          rightMetric={studentMetrics?.[1] ?? { value: "0", label: "Alumnos restantes" }}
+          leftMetric={{ value: progressStudents, label: "Project completion rate" }}
+          rightMetric={{ value: remainingStudents, label: "Remaining tasks" }}
           variant="students"
         />
 
@@ -211,8 +171,8 @@ export function HomePage() {
             highlightValue=""
             periodLabel=""
             weeks={buildBudgetWeekItems(displayCourse)}
-            leftMetric={budgetMetrics?.[0] ?? { value: "0%", label: "Progreso gasto" }}
-            rightMetric={budgetMetrics?.[1] ?? { value: "0 €", label: "Presupuesto restante" }}
+            leftMetric={{ value: "", label: "" }}
+            rightMetric={{ value: "", label: "" }}
             variant="budget"
           />
         </section>
